@@ -83,18 +83,21 @@ export const LISTENER_TRACKER_INIT_SCRIPT = `
   let rafRunning = false;
   let rafId = 0;
   let lastTs = 0;
+  let warmupSkipCount = 0;
   let deltas = [];
 
   window.__jkResetPerfWindow = () => {
     window.__jkLongTasks = [];
     window.__jkCls = 0;
+    warmupSkipCount = 0;
     deltas = [];
     lastTs = 0;
   };
 
-  window.__jkStartRaf = () => {
+  window.__jkStartRaf = (warmupDeltas = 2) => {
     deltas = [];
     lastTs = 0;
+    warmupSkipCount = Math.max(0, Number(warmupDeltas) || 0);
     rafRunning = true;
     const tick = (ts) => {
       if (!rafRunning) return;
@@ -110,8 +113,10 @@ export const LISTENER_TRACKER_INIT_SCRIPT = `
   window.__jkStopRaf = () => {
     rafRunning = false;
     if (rafId) cancelAnimationFrame(rafId);
+    const frameDeltas =
+      deltas.length > warmupSkipCount ? deltas.slice(warmupSkipCount) : deltas.slice();
     return {
-      frameDeltas: deltas.slice(),
+      frameDeltas,
       longTasks: window.__jkLongTasks.slice(),
       cls: window.__jkCls
     };
@@ -125,8 +130,218 @@ export interface RawHazard {
   engineImpact: EngineImpact;
   selector: string;
   dimensions?: string;
+  count?: number;
   reason: string;
   suggestedFix: string;
+}
+
+export interface ParsedBoxShadowLayer {
+  raw: string;
+  inset: boolean;
+  offsetX: number;
+  offsetY: number;
+  blur: number;
+  spread: number;
+  color: string | null;
+  isTransparent: boolean;
+  isZeroGeometry: boolean;
+  isVisibleBlurred: boolean;
+}
+
+export interface BoxShadowAnalysis {
+  layers: ParsedBoxShadowLayer[];
+  visibleBlurredCount: number;
+  maxBlurPx: number;
+  isHazard: boolean;
+}
+
+/** Split a CSS `box-shadow` value into layers on top-level commas outside `(...)`. */
+export function splitBoxShadowLayers(shadow: string): string[] {
+  const trimmed = shadow.trim();
+  if (!trimmed || trimmed.toLowerCase() === "none") {
+    return [];
+  }
+
+  const layers: string[] = [];
+  let depth = 0;
+  let start = 0;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === "," && depth === 0) {
+      const part = trimmed.slice(start, i).trim();
+      if (part) layers.push(part);
+      start = i + 1;
+    }
+  }
+
+  const tail = trimmed.slice(start).trim();
+  if (tail) layers.push(tail);
+  return layers;
+}
+
+function tokenizeBoxShadowLayer(layer: string): string[] {
+  const tokens: string[] = [];
+  let depth = 0;
+  let start = -1;
+
+  for (let i = 0; i < layer.length; i += 1) {
+    const ch = layer[i]!;
+    if (ch === "(") {
+      if (start === -1) start = i;
+      depth += 1;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (/\s/.test(ch) && depth === 0) {
+      if (start !== -1) {
+        tokens.push(layer.slice(start, i));
+        start = -1;
+      }
+    } else if (start === -1) {
+      start = i;
+    }
+  }
+
+  if (start !== -1) {
+    tokens.push(layer.slice(start));
+  }
+  return tokens;
+}
+
+function parseCssLengthPx(token: string): number | null {
+  if (token === "0") return 0;
+  const match = token.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(px|rem|em)$/i);
+  if (!match) return null;
+  const value = parseFloat(match[1]!);
+  if (!Number.isFinite(value)) return null;
+  const unit = match[2]!.toLowerCase();
+  if (unit === "rem" || unit === "em") {
+    return value * 16;
+  }
+  return value;
+}
+
+function isTransparentColor(color: string | null): boolean {
+  if (!color) return false;
+  const c = color.trim().toLowerCase();
+  if (c === "transparent") return true;
+  if (/^#[0-9a-f]{3}0$/i.test(c) || /^#[0-9a-f]{6}00$/i.test(c)) {
+    return true;
+  }
+  const slashAlpha = c.match(/^[a-z-]+\([^)]*\/\s*([+-]?(?:\d+\.?\d*|\.\d+))(%?)\s*\)$/i);
+  if (slashAlpha) {
+    const alpha = parseFloat(slashAlpha[1]!);
+    return Number.isFinite(alpha) && alpha <= 0;
+  }
+  const legacyAlpha = c.match(/^(?:rgba?|hsla?)\([^,]+,[^,]+,[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+))(%?)\s*\)$/i);
+  if (legacyAlpha) {
+    const alpha = parseFloat(legacyAlpha[1]!);
+    return Number.isFinite(alpha) && alpha <= 0;
+  }
+  return false;
+}
+
+/** Parse a CSS `box-shadow` string and ignore transparent no-ops and 0px-blur hairlines. */
+export function analyzeBoxShadow(shadow: string): BoxShadowAnalysis {
+  const rawLayers = splitBoxShadowLayers(shadow);
+  const layers: ParsedBoxShadowLayer[] = [];
+
+  for (const raw of rawLayers) {
+    const tokens = tokenizeBoxShadowLayer(raw);
+    let inset = false;
+    const lengths: number[] = [];
+    const colorParts: string[] = [];
+
+    for (const token of tokens) {
+      if (token.toLowerCase() === "inset") {
+        inset = true;
+        continue;
+      }
+      const len = parseCssLengthPx(token);
+      if (len !== null) {
+        lengths.push(len);
+        continue;
+      }
+      colorParts.push(token);
+    }
+
+    const offsetX = lengths[0] ?? 0;
+    const offsetY = lengths[1] ?? 0;
+    const blur = Math.max(0, lengths[2] ?? 0);
+    const spread = lengths[3] ?? 0;
+    const color = colorParts.length > 0 ? colorParts.join(" ") : null;
+    const isTransparent = isTransparentColor(color);
+    const isZeroGeometry = offsetX === 0 && offsetY === 0 && blur === 0 && spread === 0;
+    const isVisibleBlurred = !isTransparent && !isZeroGeometry && blur > 0;
+
+    layers.push({
+      raw,
+      inset,
+      offsetX,
+      offsetY,
+      blur,
+      spread,
+      color,
+      isTransparent,
+      isZeroGeometry,
+      isVisibleBlurred,
+    });
+  }
+
+  let visibleBlurredCount = 0;
+  let maxBlurPx = 0;
+  for (const layer of layers) {
+    if (!layer.isVisibleBlurred) continue;
+    visibleBlurredCount += 1;
+    if (layer.blur > maxBlurPx) {
+      maxBlurPx = layer.blur;
+    }
+  }
+
+  return {
+    layers,
+    visibleBlurredCount,
+    maxBlurPx,
+    isHazard: visibleBlurredCount >= 2 || maxBlurPx >= 24,
+  };
+}
+
+/** Evaluate whether an element's `box-shadow` represents a meaningful paint hazard. */
+export function evaluateBoxShadowHazard(
+  shadow: string,
+  width: number,
+  height: number,
+  selector: string,
+): RawHazard | null {
+  if (width < 100 || height < 100) {
+    return null;
+  }
+  const analysis = analyzeBoxShadow(shadow);
+  if (!analysis.isHazard) {
+    return null;
+  }
+
+  const dims = `${Math.round(width)}x${Math.round(height)}`;
+  const severity: HazardSeverity =
+    analysis.visibleBlurredCount >= 3 || analysis.maxBlurPx >= 48 ? "high" : "medium";
+  const reason =
+    analysis.visibleBlurredCount >= 2
+      ? `Multi-pass box-shadow (${analysis.visibleBlurredCount} blurred layers, up to ${Math.round(analysis.maxBlurPx)}px blur) inflates paint cost`
+      : `Heavy box-shadow (${Math.round(analysis.maxBlurPx)}px blur) inflates paint cost`;
+
+  return {
+    category: "heavy-paint-effect",
+    severity,
+    engineImpact: "both",
+    selector,
+    dimensions: dims,
+    reason,
+    suggestedFix: "Consolidate to a single subtle shadow or pre-render glow on a pseudo-element",
+  };
 }
 
 const SEVERITY_WEIGHT: Record<HazardSeverity, number> = {
@@ -142,37 +357,99 @@ const IMPACT_WEIGHT: Record<EngineImpact, number> = {
   chromium: 10,
 };
 
-/** Deduplicate, score, and deterministically rank detected render hazards. */
+function componentPatternForSelector(selector: string): string {
+  if (selector.includes("#") || /\s/.test(selector) || selector.includes(">")) {
+    return selector;
+  }
+  const parts = selector.split(".").filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]}.${parts[1]}`;
+  }
+  return selector;
+}
+
+/** Deduplicate, collapse repeated components, score, and deterministically rank detected render hazards. */
 export function rankHazards(
   raw: Array<RawHazard | RenderHazard>,
   maxHazards = 8,
 ): RenderHazard[] {
-  const byKey = new Map<string, RenderHazard>();
+  const byGroup = new Map<
+    string,
+    { hazard: RenderHazard; selectors: Set<string>; count: number; pattern: string }
+  >();
 
   for (const item of raw) {
-    const id = `${item.category}:${item.selector}`;
+    const isRanked = "id" in item && "score" in item;
     const score = SEVERITY_WEIGHT[item.severity] + IMPACT_WEIGHT[item.engineImpact];
+    const pattern = componentPatternForSelector(item.selector);
+    const groupKey = `${item.category}|${pattern}|${item.suggestedFix}`;
+    const itemCount = item.count ?? 1;
+
     const candidate: RenderHazard = {
-      id,
+      id: isRanked ? item.id : `${item.category}:${item.selector}`,
       category: item.category,
       severity: item.severity,
       engineImpact: item.engineImpact,
       selector: item.selector,
       ...(item.dimensions ? { dimensions: item.dimensions } : {}),
+      ...(itemCount > 1 ? { count: itemCount } : {}),
       reason: item.reason,
       suggestedFix: item.suggestedFix,
       score,
     };
 
-    const existing = byKey.get(id);
-    if (!existing || candidate.score > existing.score) {
-      byKey.set(id, candidate);
+    const existing = byGroup.get(groupKey);
+    if (!existing) {
+      byGroup.set(groupKey, {
+        hazard: candidate,
+        selectors: new Set([item.selector]),
+        count: itemCount,
+        pattern,
+      });
+    } else {
+      existing.selectors.add(item.selector);
+      existing.count = isRanked
+        ? Math.max(existing.count, itemCount)
+        : existing.count + itemCount;
+      if (candidate.score > existing.hazard.score) {
+        existing.hazard = candidate;
+      }
     }
   }
 
-  return Array.from(byKey.values())
-    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+  const usedIds = new Set<string>();
+  const collapsed: RenderHazard[] = [];
+
+  for (const group of byGroup.values()) {
+    const effectiveSelector =
+      group.selectors.size === 1 ? Array.from(group.selectors)[0]! : group.pattern;
+    const baseId = `${group.hazard.category}:${effectiveSelector}`;
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${baseId}#${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(id);
+
+    collapsed.push({
+      ...group.hazard,
+      id,
+      selector: effectiveSelector,
+      ...(group.count > 1 ? { count: group.count } : {}),
+    });
+  }
+
+  return collapsed
+    .sort((a, b) => b.score - a.score || (b.count ?? 1) - (a.count ?? 1) || a.id.localeCompare(b.id))
     .slice(0, Math.max(1, maxHazards));
+}
+
+interface ShadowCandidate {
+  selector: string;
+  width: number;
+  height: number;
+  boxShadow: string;
 }
 
 /** Run in-page DOM/CSS render hazard diagnostics on a loaded Playwright Page. */
@@ -180,8 +457,10 @@ export async function scanRenderHazards(
   page: Page,
   maxHazards = 8,
 ): Promise<RenderHazard[]> {
-  const raw = await page.evaluate((): RawHazard[] => {
-    const hazards: RawHazard[] = [];
+  const { hazards, shadowCandidates } = await page.evaluate(
+    (): { hazards: RawHazard[]; shadowCandidates: ShadowCandidate[] } => {
+      const hazards: RawHazard[] = [];
+      const shadowCandidates: ShadowCandidate[] = [];
     const vw = window.innerWidth || 1440;
     const vh = window.innerHeight || 900;
     const viewportArea = vw * vh;
@@ -220,17 +499,27 @@ export async function scanRenderHazards(
       (window as unknown as { __jkNonPassiveListeners?: Array<{ type: string; selector: string; isRoot: boolean }> })
         .__jkNonPassiveListeners ?? [];
 
-    const seenListeners = new Set<string>();
+    const listenersBySelector = new Map<string, { types: Set<string>; isRoot: boolean }>();
     for (const entry of nonPassive) {
-      const key = `${entry.type}:${entry.selector}`;
-      if (seenListeners.has(key)) continue;
-      seenListeners.add(key);
+      const existing = listenersBySelector.get(entry.selector);
+      if (existing) {
+        existing.types.add(entry.type);
+        existing.isRoot = existing.isRoot || entry.isRoot;
+      } else {
+        listenersBySelector.set(entry.selector, {
+          types: new Set([entry.type]),
+          isRoot: entry.isRoot,
+        });
+      }
+    }
+    for (const [selector, info] of listenersBySelector.entries()) {
+      const typeList = Array.from(info.types).sort().join("/");
       hazards.push({
         category: "scroll-hijack",
-        severity: entry.isRoot ? "critical" : "high",
+        severity: info.isRoot ? "critical" : "high",
         engineImpact: "gecko",
-        selector: entry.selector,
-        reason: `Non-passive "${entry.type}" listener disables Gecko APZ async scrolling`,
+        selector,
+        reason: `Non-passive "${typeList}" ${info.types.size > 1 ? "listeners disable" : "listener disables"} Gecko APZ async scrolling`,
         suggestedFix: `Pass { passive: true } or move scroll effects to CSS scroll-timeline/IntersectionObserver`,
       });
     }
@@ -325,24 +614,13 @@ export async function scanRenderHazards(
       }
 
       const shadow = style.boxShadow;
-      if (shadow && shadow !== "none" && rect.width >= 120 && rect.height >= 120) {
-        // Count shadow layers by splitting top-level commas outside rgb()/rgba()
-        const shadowCount = shadow.split(/,(?![^(]*\))/).length;
-        const maxShadowBlur = Array.from(shadow.matchAll(/(?:px\s+){2}([\d.]+)px/g)).reduce(
-          (max, m) => Math.max(max, parseFloat(m[1]!)),
-          0,
-        );
-        if (shadowCount >= 3 || maxShadowBlur >= 24) {
-          hazards.push({
-            category: "heavy-paint-effect",
-            severity: shadowCount >= 4 || maxShadowBlur >= 48 ? "high" : "medium",
-            engineImpact: "both",
-            selector: shortSelector(el),
-            dimensions: fmtDims(rect),
-            reason: `Multi-pass box-shadow (${shadowCount} layers, up to ${Math.round(maxShadowBlur)}px blur) inflates paint cost`,
-            suggestedFix: "Consolidate to a single subtle shadow or pre-render glow on a pseudo-element",
-          });
-        }
+      if (shadow && shadow !== "none" && rect.width >= 100 && rect.height >= 100) {
+        shadowCandidates.push({
+          selector: shortSelector(el),
+          width: rect.width,
+          height: rect.height,
+          boxShadow: shadow,
+        });
       }
 
       // 5. Large will-change / oversized rounded GPU surfaces
@@ -446,8 +724,21 @@ export async function scanRenderHazards(
       }
     }
 
-    return hazards;
-  });
+      return { hazards, shadowCandidates };
+    },
+  );
 
-  return rankHazards(raw, maxHazards);
+  for (const candidate of shadowCandidates) {
+    const shadowHazard = evaluateBoxShadowHazard(
+      candidate.boxShadow,
+      candidate.width,
+      candidate.height,
+      candidate.selector,
+    );
+    if (shadowHazard) {
+      hazards.push(shadowHazard);
+    }
+  }
+
+  return rankHazards(hazards, maxHazards);
 }

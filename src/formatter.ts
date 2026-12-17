@@ -26,7 +26,8 @@ function formatEngineRow(e: EngineAuditResult): string {
 
 function formatHazardLine(h: RenderHazard, idx: number): string {
   const dims = h.dimensions ? ` (${h.dimensions})` : "";
-  const header = `${idx + 1}. [${h.severity.toUpperCase()}][${h.engineImpact}] \`${truncate(h.selector, 42)}\`${dims} — ${truncate(h.reason, 110)}`;
+  const countTag = h.count && h.count > 1 ? ` ×${h.count} elements` : "";
+  const header = `${idx + 1}. [${h.severity.toUpperCase()}][${h.engineImpact}] \`${truncate(h.selector, 42)}\`${dims}${countTag} — ${truncate(h.reason, 110)}`;
   const fix = `   Fix: ${truncate(h.suggestedFix, 110)}`;
   return `${header}\n${fix}`;
 }

@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzeBoxShadow,
+  classifyAuditStatus,
   classifyEngineStatus,
   computeEngineDelta,
   computeFrameStats,
   estimateTokens,
+  evaluateBoxShadowHazard,
   formatAuditReport,
   rankHazards,
+  splitBoxShadowLayers,
   summarizeCompareVerdict,
 } from "../src/index.js";
 import type { AuditReport } from "../src/index.js";
@@ -170,5 +174,191 @@ describe("hazard ranking & token-budget formatter", () => {
     expect(text).toContain("| chromium |");
     expect(text).toContain("| firefox |");
     expect(estimateTokens(text)).toBeLessThan(700);
+  });
+
+  it("ignores Tailwind transparent ring/shadow stacks and 0px hairlines", () => {
+    const tailwindCssStack = "0 0 #0000, 0 0 #0000, 0 0 0 1px rgb(255 255 255 / 0.1)";
+    const computedChromeStack =
+      "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(255, 255, 255, 0.1) 0px 0px 0px 1px";
+
+    expect(splitBoxShadowLayers(tailwindCssStack)).toHaveLength(3);
+    expect(analyzeBoxShadow(tailwindCssStack)).toMatchObject({
+      visibleBlurredCount: 0,
+      maxBlurPx: 0,
+      isHazard: false,
+    });
+    expect(evaluateBoxShadowHazard(tailwindCssStack, 623, 693, "article.group.flex")).toBeNull();
+
+    expect(splitBoxShadowLayers(computedChromeStack)).toHaveLength(3);
+    expect(analyzeBoxShadow(computedChromeStack)).toMatchObject({
+      visibleBlurredCount: 0,
+      maxBlurPx: 0,
+      isHazard: false,
+    });
+    expect(evaluateBoxShadowHazard(computedChromeStack, 623, 693, "article.group.flex")).toBeNull();
+  });
+
+  it("ignores transparent blurred layers, zero geometry, small elements, and mild single blurs", () => {
+    const transparentBlurs =
+      "0 12px 32px rgba(0, 0, 0, 0), 0 8px 24px transparent, 0 4px 16px #0000, 0 4px 16px #00000000, 0px 0px 0px 0px";
+    expect(analyzeBoxShadow(transparentBlurs).isHazard).toBe(false);
+    expect(evaluateBoxShadowHazard(transparentBlurs, 400, 300, "div.card")).toBeNull();
+
+    const mildSingleBlur = "0 8px 16px rgba(0, 0, 0, 0.2)";
+    expect(evaluateBoxShadowHazard(mildSingleBlur, 400, 300, "div.card")).toBeNull();
+
+    const multiLayerOnSmallBadge =
+      "0 10px 15px -3px rgb(0 0 0 / 0.15), 0 4px 6px -4px rgb(0 0 0 / 0.1)";
+    expect(evaluateBoxShadowHazard(multiLayerOnSmallBadge, 80, 40, "span.badge")).toBeNull();
+  });
+
+  it("flags real multi-layer blurred shadows and single heavy blurs on sizable elements", () => {
+    const realMultiLayer =
+      "0 0 #0000, 0 10px 15px -3px rgb(0 0 0 / 0.15), 0 4px 6px -4px rgb(0 0 0 / 0.1)";
+    const multiHazard = evaluateBoxShadowHazard(realMultiLayer, 360, 240, "article.card");
+    expect(multiHazard).not.toBeNull();
+    expect(multiHazard!.category).toBe("heavy-paint-effect");
+    expect(multiHazard!.severity).toBe("medium");
+    expect(multiHazard!.reason).toContain("2 blurred layers");
+    expect(multiHazard!.reason).toContain("15px blur");
+
+    const singleHeavyBlur = "0 20px 32px -4px rgba(0, 0, 0, 0.35)";
+    const heavyHazard = evaluateBoxShadowHazard(singleHeavyBlur, 300, 200, "div.modal");
+    expect(heavyHazard).not.toBeNull();
+    expect(heavyHazard!.category).toBe("heavy-paint-effect");
+    expect(heavyHazard!.reason).toContain("32px blur");
+  });
+
+  it("collapses repeated component hazards without double-counting across engines", () => {
+    const cards = [
+      {
+        category: "heavy-paint-effect" as const,
+        severity: "high" as const,
+        engineImpact: "both" as const,
+        selector: "article.group.flex",
+        dimensions: "623x693",
+        reason: "Multi-pass box-shadow (3 blurred layers, up to 24px blur) inflates paint cost",
+        suggestedFix: "Consolidate to a single subtle shadow or pre-render glow on a pseudo-element",
+      },
+      {
+        category: "heavy-paint-effect" as const,
+        severity: "high" as const,
+        engineImpact: "both" as const,
+        selector: "article.group.grid",
+        dimensions: "1277x660",
+        reason: "Multi-pass box-shadow (3 blurred layers, up to 24px blur) inflates paint cost",
+        suggestedFix: "Consolidate to a single subtle shadow or pre-render glow on a pseudo-element",
+      },
+      {
+        category: "heavy-paint-effect" as const,
+        severity: "high" as const,
+        engineImpact: "both" as const,
+        selector: "article.group.flex",
+        dimensions: "623x693",
+        reason: "Multi-pass box-shadow (3 blurred layers, up to 24px blur) inflates paint cost",
+        suggestedFix: "Consolidate to a single subtle shadow or pre-render glow on a pseudo-element",
+      },
+      {
+        category: "heavy-paint-effect" as const,
+        severity: "high" as const,
+        engineImpact: "both" as const,
+        selector: "article.group.card",
+        dimensions: "400x300",
+        reason: "Multi-pass box-shadow (3 blurred layers, up to 24px blur) inflates paint cost",
+        suggestedFix: "Consolidate to a single subtle shadow or pre-render glow on a pseudo-element",
+      },
+    ];
+
+    const collapsed = rankHazards(cards);
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0]!.selector).toBe("article.group");
+    expect(collapsed[0]!.count).toBe(4);
+
+    // Re-ranking across two engines must not double-count 4 into 8.
+    const merged = rankHazards([...collapsed, ...collapsed]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.count).toBe(4);
+
+    const formatted = formatAuditReport({
+      url: "https://example.com/",
+      timestamp: "2026-12-17T00:00:00.000Z",
+      viewport: { width: 1440, height: 900 },
+      dpr: 1,
+      scrollMode: "bidirectional",
+      durationMs: 3500,
+      engines: [
+        {
+          engine: "chromium",
+          browserLabel: "Google Chrome",
+          status: "ok",
+          frames: computeFrameStats(Array(100).fill(8.3), [], 0),
+        },
+      ],
+      hazards: merged,
+      summary: {
+        worstFps: 120.5,
+        worstP95Ms: 8.3,
+        totalHazards: 1,
+        criticalHazards: 0,
+        status: "warn",
+      },
+    });
+    expect(formatted).toContain("`article.group` (623x693) ×4 elements");
+  });
+
+  it("distinguishes sustained jank from an isolated spike or static DOM hazards", () => {
+    // 120fps / ~7-8ms p95 with a single isolated 150ms spike -> ok
+    const isolatedSpike = computeFrameStats([...Array(99).fill(7.5), 150], [], 0);
+    expect(isolatedSpike.fps).toBeGreaterThan(100);
+    expect(isolatedSpike.p95Ms).toBeLessThan(10);
+    expect(classifyEngineStatus(isolatedSpike)).toBe("ok");
+
+    // 2 >50ms jank frames -> janky
+    const twoJanks = computeFrameStats([...Array(58).fill(12), 55, 62], [], 0);
+    expect(classifyEngineStatus(twoJanks)).toBe("janky");
+
+    // 3+ >50ms jank frames with >=5% jank ratio, p95 >= 50ms, or droppedRatio > 0.35 -> critical
+    const threeJanks = computeFrameStats([...Array(57).fill(12), 55, 62, 68], [], 0);
+    expect(classifyEngineStatus(threeJanks)).toBe("critical");
+    const highDropped = computeFrameStats([...Array(30).fill(12), ...Array(20).fill(20)], [], 0);
+    expect(classifyEngineStatus(highDropped)).toBe("critical");
+
+    // 800-frame 120fps/7ms-p95 run with ~8 intermittent >50ms hitches (~1% jank ratio) -> janky, NOT critical
+    const intermittentHitches = computeFrameStats(
+      [...Array(792).fill(7.1), ...Array(8).fill(65)],
+      [],
+      0,
+    );
+    expect(intermittentHitches.fps).toBeGreaterThan(100);
+    expect(intermittentHitches.p95Ms).toBeLessThan(10);
+    expect(classifyEngineStatus(intermittentHitches)).toBe("janky");
+
+    const okEngine = [
+      {
+        engine: "chromium" as const,
+        browserLabel: "Google Chrome",
+        status: "ok" as const,
+        frames: isolatedSpike,
+      },
+    ];
+    const staticCriticalHazard = rankHazards([
+      {
+        category: "scroll-hijack" as const,
+        severity: "critical" as const,
+        engineImpact: "gecko" as const,
+        selector: "window",
+        reason: 'Non-passive "wheel" listener',
+        suggestedFix: "Pass { passive: true }",
+      },
+    ]);
+
+    expect(classifyAuditStatus(okEngine, staticCriticalHazard)).toBe("warn");
+    expect(classifyAuditStatus(okEngine, [])).toBe("pass");
+    expect(
+      classifyAuditStatus(
+        [{ ...okEngine[0]!, status: "critical" as const, frames: threeJanks }],
+        [],
+      ),
+    ).toBe("fail");
   });
 });

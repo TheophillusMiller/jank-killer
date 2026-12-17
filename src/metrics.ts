@@ -1,9 +1,11 @@
 import type {
   CompareDelta,
   CompareVerdict,
+  EngineAuditResult,
   EngineName,
   EngineStatus,
   FrameStats,
+  RenderHazard,
 } from "./types.js";
 
 /** Round a number to 1 decimal place. */
@@ -85,23 +87,43 @@ export function classifyEngineStatus(frames: FrameStats): Extract<EngineStatus, 
   if (frames.frameCount === 0) {
     return "critical";
   }
+  const droppedRatio = frames.droppedFramesOver16ms / frames.frameCount;
+  const jankRatio = frames.jankFramesOver50ms / frames.frameCount;
   if (
     frames.fps < 30 ||
     frames.p95Ms >= 50 ||
-    frames.maxMs >= 100 ||
-    frames.jankFramesOver50ms >= 3
+    (frames.jankFramesOver50ms >= 3 && jankRatio >= 0.05) ||
+    droppedRatio > 0.35
   ) {
     return "critical";
   }
   if (
     frames.fps < 50 ||
     frames.p95Ms >= 25 ||
-    frames.maxMs >= 50 ||
-    frames.droppedFramesOver16ms / frames.frameCount > 0.15
+    frames.jankFramesOver50ms >= 2 ||
+    droppedRatio > 0.15
   ) {
     return "janky";
   }
   return "ok";
+}
+
+/** Classify overall audit health from engine runtime metrics and static DOM hazards. */
+export function classifyAuditStatus(
+  engines: EngineAuditResult[],
+  hazards: RenderHazard[],
+): "pass" | "warn" | "fail" {
+  const hasActiveEngine = engines.some((e) => Boolean(e.frames));
+  if (engines.some((e) => e.status === "critical" || e.status === "error") || !hasActiveEngine) {
+    return "fail";
+  }
+  if (
+    engines.some((e) => e.status === "janky") ||
+    hazards.some((h) => h.severity === "critical" || h.severity === "high")
+  ) {
+    return "warn";
+  }
+  return "pass";
 }
 
 /** Compute FPS/p95/max deltas and verdict for one engine between baseline and candidate. */

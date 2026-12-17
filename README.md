@@ -119,30 +119,29 @@ Or add to `.mcp.json` / `claude_desktop_config.json`:
 Real output from `jank-killer audit https://theophillus.is-a.dev`:
 
 ```markdown
-# jank-killer: https://theophillus.is-a.dev/ [FAIL]
-Viewport: 1440x900 dpr=1 | Scroll: bidirectional 3500ms | Hazards: 8 (1 critical)
+# jank-killer: https://theophillus.is-a.dev/ [WARN]
+Viewport: 1440x900 dpr=1 | Scroll: bidirectional 3500ms | Hazards: 6 (1 critical)
 
 | Engine | FPS | p50 | p95 | Max | Long Tasks | Paints | Recalcs | Status |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| chromium | 109.9 | 7ms | 13.9ms | 270.9ms | 0 (0ms) | 4677 | 1875 | critical |
+| chromium | 122.3 | 6.9ms | 7.1ms | 159.8ms | 0 (0ms) | 4754 | 1812 | janky |
 | firefox | - | - | - | - | - | - | - | skipped |
 
 - firefox skipped: Detected Zen Browser at C:\Program Files\Zen Browser\zen.exe, but Playwright Gecko profiling requires Playwright's patched Firefox binary. Run: npx playwright install firefox
 
 Top Hazards:
-1. [CRITICAL][gecko] `window` — Non-passive "wheel" listener disables Gecko APZ async scrolling
+1. [CRITICAL][gecko] `window` — Non-passive "touchmove/touchstart/wheel" listeners disable Gecko APZ async scrolling
    Fix: Pass { passive: true } or move scroll effects to CSS scroll-timeline/IntersectionObserver
-2. [HIGH][both] `article.group.flex` (623x693) — Multi-pass box-shadow (5 layers, up to 0px blur) inflates paint cost
-   Fix: Consolidate to a single subtle shadow or pre-render glow on a pseudo-element
-3. [HIGH][both] `article.group.grid` (1277x660) — Multi-pass box-shadow (5 layers, up to 0px blur) inflates paint cost
-   Fix: Consolidate to a single subtle shadow or pre-render glow on a pseudo-element
-4. [HIGH][both] `div.absolute.inset-x-0` (359x219) — Multi-pass box-shadow (5 layers, up to 0px blur) inflates paint cost
-   Fix: Consolidate to a single subtle shadow or pre-render glow on a pseudo-element
-5. [HIGH][both] `div.pointer-events-none.absolute` (175x127) — Multi-pass box-shadow (6 layers, up to 0px blur) inflates paint cost
-   Fix: Consolidate to a single subtle shadow or pre-render glow on a pseudo-element
-6. [HIGH][both] `div.flex.w-max` (10020x60) — Oversized element (10020x60) promotes giant GPU texture via will-change: transform
+2. [HIGH][both] `div.flex.w-max` (10020x60) — Oversized element (10020x60) promotes giant GPU texture via will-change: transform
    Fix: Remove persistent will-change and promote only during active short transitions
-... +2 more
+3. [HIGH][both] `nav.pointer-events-auto.flex (+18 more)` — 19 elements set persistent will-change, exploding compositor layer memory
+   Fix: Remove global will-change rules; apply only to actively animating elements
+4. [HIGH][both] `html.syne_ba40f8d-module__L0PX2a__variabl…` — Lenis smooth-scroll wrapper intercepts native wheel/scroll physics
+   Fix: Use native browser scrolling or disable JS wheel interception on Gecko/touch
+5. [MEDIUM][both] `div.pointer-events-none.absolute` (175x127) ×6 elements — Multi-pass box-shadow (2 blurred layers, up to 6px blur) inflates paint cost
+   Fix: Consolidate to a single subtle shadow or pre-render glow on a pseudo-element
+6. [MEDIUM][both] `div.absolute.inset-x-0` (421x257) — Heavy box-shadow (24px blur) inflates paint cost
+   Fix: Consolidate to a single subtle shadow or pre-render glow on a pseudo-element
 ```
 
 ---

@@ -5,8 +5,17 @@ export {
   formatCompareReport,
   formatHazardsReport,
 } from "./formatter.js";
-export { LISTENER_TRACKER_INIT_SCRIPT, rankHazards, scanRenderHazards } from "./hazards.js";
 export {
+  analyzeBoxShadow,
+  evaluateBoxShadowHazard,
+  LISTENER_TRACKER_INIT_SCRIPT,
+  rankHazards,
+  scanRenderHazards,
+  splitBoxShadowLayers,
+} from "./hazards.js";
+export type { BoxShadowAnalysis, ParsedBoxShadowLayer } from "./hazards.js";
+export {
+  classifyAuditStatus,
   classifyEngineStatus,
   computeEngineDelta,
   computeFrameStats,

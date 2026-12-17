@@ -80,6 +80,7 @@ export interface RenderHazard {
   engineImpact: EngineImpact;
   selector: string;
   dimensions?: string;
+  count?: number;
   reason: string;
   suggestedFix: string;
   score: number;

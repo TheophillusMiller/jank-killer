@@ -2,6 +2,7 @@ import type { CDPSession, Page } from "playwright-core";
 import { launchBrowser, resolveBrowser } from "./browser.js";
 import { LISTENER_TRACKER_INIT_SCRIPT, scanRenderHazards, rankHazards } from "./hazards.js";
 import {
+  classifyAuditStatus,
   classifyEngineStatus,
   computeEngineDelta,
   computeFrameStats,
@@ -188,13 +189,37 @@ async function performScrollGesture(
   durationMs: number,
   scrollMode: "bidirectional" | "down",
 ): Promise<{ wheelEventsDispatched: number; scrollDeltaPx: number }> {
+  await page.mouse.move(Math.round(viewport.width / 2), Math.round(viewport.height / 2));
+
+  // Wake up scroll/compositor pipeline with a warmup wheel nudge and 2 rAF ticks
+  // before starting the measured rAF window.
+  await page.mouse.wheel(0, 260);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        const fallback = setTimeout(finish, 250);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            clearTimeout(fallback);
+            finish();
+          });
+        });
+      }),
+  );
+
   await page.evaluate(() => {
     const w = window as unknown as {
       __jkScrollDeltaPx?: number;
       __jkLastScrollY?: number;
       __jkScrollListenerInstalled?: boolean;
       __jkResetPerfWindow?: () => void;
-      __jkStartRaf?: () => void;
+      __jkStartRaf?: (warmupDeltas?: number) => void;
     };
     w.__jkScrollDeltaPx = 0;
     w.__jkLastScrollY = window.scrollY;
@@ -211,10 +236,8 @@ async function performScrollGesture(
       );
     }
     w.__jkResetPerfWindow?.();
-    w.__jkStartRaf?.();
+    w.__jkStartRaf?.(2);
   });
-
-  await page.mouse.move(Math.round(viewport.width / 2), Math.round(viewport.height / 2));
 
   const stepIntervalMs = 30;
   const totalSteps = Math.max(8, Math.floor(durationMs / stepIntervalMs));
@@ -382,20 +405,7 @@ export async function auditScrollJank(options: AuditOptions): Promise<AuditRepor
   const worstP95Ms =
     activeFrames.length > 0 ? Math.max(...activeFrames.map((f) => f.p95Ms)) : null;
   const criticalHazards = rankedHazards.filter((h) => h.severity === "critical").length;
-
-  let overallStatus: "pass" | "warn" | "fail" = "pass";
-  if (
-    engineResults.some((e) => e.status === "critical" || e.status === "error") ||
-    activeFrames.length === 0 ||
-    criticalHazards > 0
-  ) {
-    overallStatus = "fail";
-  } else if (
-    engineResults.some((e) => e.status === "janky") ||
-    rankedHazards.some((h) => h.severity === "high")
-  ) {
-    overallStatus = "warn";
-  }
+  const overallStatus = classifyAuditStatus(engineResults, rankedHazards);
 
   return {
     url,
