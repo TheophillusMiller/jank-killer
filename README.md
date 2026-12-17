@@ -5,6 +5,7 @@ Cross-browser (**Chromium + Firefox/Gecko**) UI & scroll jank profiler CLI and M
 [![npm version](https://img.shields.io/npm/v/jank-killer?color=cb3837)](https://www.npmjs.com/package/jank-killer)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/TheophillusMiller/jank-killer/blob/main/LICENSE)
 [![CI](https://github.com/TheophillusMiller/jank-killer/actions/workflows/ci.yml/badge.svg)](https://github.com/TheophillusMiller/jank-killer/actions/workflows/ci.yml)
+[![jank-killer MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/TheophillusMiller/jank-killer/badges/card.svg)](https://glama.ai/mcp/servers/TheophillusMiller/jank-killer)
 
 ---
 
