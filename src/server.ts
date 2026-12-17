@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import { formatAuditReport, formatCompareReport, formatHazardsReport } from "./formatter.js";
 import { auditScrollJank, comparePerf, inspectRenderHazards } from "./profiler.js";
 
-export const PACKAGE_VERSION = "0.1.0";
+export const PACKAGE_VERSION = "0.1.1";
 
 const EngineSchema = z.enum(["chromium", "firefox"]);
 const ViewportSchema = z.object({

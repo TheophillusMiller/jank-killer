@@ -53,6 +53,69 @@ describe("metrics & frame timing math", () => {
     expect(classifyEngineStatus(critical)).toBe("critical");
   });
 
+  it("classifies high-FPS runs with 2 isolated 50ms+ frames as smooth while flagging sustained stalls", () => {
+    const smoothHighFps = computeFrameStats([...Array(358).fill(8.2), 58, 72], [], 0);
+    expect(smoothHighFps.frameCount).toBe(360);
+    expect(smoothHighFps.fps).toBeGreaterThanOrEqual(115);
+    expect(smoothHighFps.p95Ms).toBeLessThan(16);
+    expect(smoothHighFps.longTaskCount).toBe(0);
+    expect(smoothHighFps.jankFramesOver50ms).toBe(2);
+    expect(classifyEngineStatus(smoothHighFps)).toBe("ok");
+    expect(
+      classifyAuditStatus(
+        [
+          {
+            engine: "chromium",
+            browserLabel: "Google Chrome",
+            status: classifyEngineStatus(smoothHighFps),
+            frames: smoothHighFps,
+          },
+        ],
+        [],
+      ),
+    ).toBe("pass");
+
+    const eightStalls = computeFrameStats(
+      [...Array(352).fill(8.2), 58, 62, 68, 74, 56, 61, 65, 70],
+      [],
+      0,
+    );
+    expect(classifyEngineStatus(eightStalls)).toBe("janky");
+    expect(
+      classifyAuditStatus(
+        [
+          {
+            engine: "chromium",
+            browserLabel: "Google Chrome",
+            status: classifyEngineStatus(eightStalls),
+            frames: eightStalls,
+          },
+        ],
+        [],
+      ),
+    ).toBe("warn");
+
+    const sustainedCritical = computeFrameStats(
+      [...Array(340).fill(8.2), ...Array(20).fill(62)],
+      [],
+      0,
+    );
+    expect(classifyEngineStatus(sustainedCritical)).toBe("critical");
+    expect(
+      classifyAuditStatus(
+        [
+          {
+            engine: "chromium",
+            browserLabel: "Google Chrome",
+            status: classifyEngineStatus(sustainedCritical),
+            frames: sustainedCritical,
+          },
+        ],
+        [],
+      ),
+    ).toBe("fail");
+  });
+
   it("computes compare verdicts for improved, regressed, and neutral deltas", () => {
     const base = computeFrameStats(Array(50).fill(25), [], 0); // 40 fps, p95 25ms
     const better = computeFrameStats(Array(50).fill(16.6), [], 0); // 60.2 fps, p95 16.6ms

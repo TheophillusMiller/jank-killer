@@ -100,7 +100,8 @@ export function classifyEngineStatus(frames: FrameStats): Extract<EngineStatus, 
   if (
     frames.fps < 50 ||
     frames.p95Ms >= 25 ||
-    frames.jankFramesOver50ms >= 2 ||
+    (frames.jankFramesOver50ms >= 2 && jankRatio >= 0.02) ||
+    frames.jankFramesOver50ms >= 8 ||
     droppedRatio > 0.15
   ) {
     return "janky";

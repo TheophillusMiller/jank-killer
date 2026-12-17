@@ -20,6 +20,21 @@ Cross-browser (**Chromium + Firefox/Gecko**) UI & scroll jank profiler CLI and M
 
 ---
 
+## Real-World Case Study (`jank-killer compare`)
+
+Live before/after audit on [`https://theophillus.is-a.dev`](https://theophillus.is-a.dev) after fixing the top hazards surfaced by `jank-killer`:
+
+| Metric | Before → After | Impact |
+| --- | --- | --- |
+| **Scroll FPS** | `61.8 → 106.8 FPS` | **`+45 FPS`** |
+| **Max Frame Spike** | Worst-frame delta | **`-5402.2ms`** |
+| **CDP Paints** | `4,989 → 1,415` | **`-72%`** |
+| **Render Hazards** | `6 → 0` | **All eliminated** |
+
+Eliminated root causes: Lenis non-passive `wheel` hijack, `10020x60` `will-change` marquee layer, 19 persistent `will-change` promotions, and heavy paint shadows.
+
+---
+
 ## 2-Minute Quickstart
 
 ### 1. Instant CLI Audit
@@ -116,7 +131,7 @@ Or add to `.mcp.json` / `claude_desktop_config.json`:
 
 ## Sample Compact Output
 
-Real output from `jank-killer audit https://theophillus.is-a.dev`:
+Real baseline output from `jank-killer audit https://theophillus.is-a.dev`:
 
 ```markdown
 # jank-killer: https://theophillus.is-a.dev/ [WARN]

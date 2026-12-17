@@ -1,6 +1,6 @@
 {
   "name": "jank-killer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Cross-browser (Chromium + Firefox/Gecko) UI/scroll jank profiler CLI & MCP server that outputs token-compressed bottleneck reports for AI coding agents",
   "type": "module",
   "license": "MIT",
@@ -22,7 +22,7 @@
     }
   },
   "bin": {
-    "jank-killer": "./dist/cli.js"
+    "jank-killer": "dist/cli.js"
   },
   "files": [
     "dist",
