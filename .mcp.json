@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "jank-killer": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "jank-killer", "mcp"]
+    }
+  }
+}
