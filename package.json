@@ -1,0 +1,76 @@
+{
+  "name": "jank-killer",
+  "version": "0.1.0",
+  "description": "Cross-browser (Chromium + Firefox/Gecko) UI/scroll jank profiler CLI & MCP server that outputs token-compressed bottleneck reports for AI coding agents",
+  "type": "module",
+  "license": "MIT",
+  "author": "Linkar Minn Khaing (TheophillusMiller)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheophillusMiller/jank-killer.git"
+  },
+  "homepage": "https://github.com/TheophillusMiller/jank-killer#readme",
+  "bugs": {
+    "url": "https://github.com/TheophillusMiller/jank-killer/issues"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "jank-killer": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "performance",
+    "web-performance",
+    "jank",
+    "fps",
+    "scroll",
+    "firefox",
+    "gecko",
+    "chromium",
+    "playwright",
+    "ai-agent",
+    "claude-code",
+    "cursor"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint:pkg": "publint && attw --pack",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test && npm run lint:pkg"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.0.0",
+    "playwright-core": "^1.52.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@types/node": "^22.15.0",
+    "publint": "^0.3.12",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.0"
+  }
+}
