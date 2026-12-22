@@ -7,6 +7,8 @@ Cross-browser (**Chromium + Firefox/Gecko**) UI & scroll jank profiler CLI and M
 [![CI](https://github.com/TheophillusMiller/jank-killer/actions/workflows/ci.yml/badge.svg)](https://github.com/TheophillusMiller/jank-killer/actions/workflows/ci.yml)
 [![jank-killer MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/TheophillusMiller/jank-killer/badges/card.svg)](https://glama.ai/mcp/servers/TheophillusMiller/jank-killer)
 
+[![Jank Killer MCP server](https://mcprush.com/badge/jank-killer-mcp/card.svg)](https://mcprush.com/to/jank-killer-mcp?ref=badge)
+
 ---
 
 ## Why `jank-killer`?
